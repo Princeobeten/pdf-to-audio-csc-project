@@ -1,103 +1,280 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useState, useCallback, useRef, useEffect } from "react";
+import Toast, { ToastType } from "./components/Toast";
+import {
+  PlayIcon,
+  StopIcon,
+  ArrowUpTrayIcon,
+  ForwardIcon,
+  PauseIcon, // Added for the pause button icon
+} from "@heroicons/react/24/solid";
+
+export default function Page() {
+  const [text, setText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [toast, setToast] = useState<{ message: string; type: ToastType } | null>(null);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoice, setSelectedVoice] = useState<string>("");
+  const [volume, setVolume] = useState(1);
+  const [rate, setRate] = useState(1);
+
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  // ✅ Toast helper
+  const showToast = (message: string, type: ToastType = "info") => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  // ✅ Load voices
+  useEffect(() => {
+    const synth = window.speechSynthesis;
+    const loadVoices = () => {
+      const availableVoices = synth.getVoices();
+      setVoices(availableVoices);
+      if (!selectedVoice && availableVoices.length > 0) {
+        // Default to a common English voice if available
+        const defaultVoice =
+          availableVoices.find((v) => v.name === "Google US English") || availableVoices[0];
+        setSelectedVoice(defaultVoice.name);
+      }
+    };
+    loadVoices();
+    synth.onvoiceschanged = loadVoices;
+  }, [selectedVoice]);
+
+  // ✅ Upload handler
+  // In your Page() component inside the handleFile function
+
+  const handleFile = useCallback(async (file: File | null) => {
+    // ... (file checks and setLoading)
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+
+      const res = await fetch("/api/extract-text", { method: "POST", body: fd });
+      const data = await res.json();
+
+      // ✅ ADD THIS LINE TO DEBUG
+      console.log("API Response Data:", data);
+
+      if (!res.ok) throw new Error(data?.error || data?.detail || "Failed to extract");
+
+      setText(data.text || "");
+      showToast("PDF text extracted!", "success");
+
+    } catch (err) {
+      console.error(err);
+      showToast((err as Error).message, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // ✅ Speech
+  const speakText = useCallback(() => {
+    if (!text.trim()) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+
+    utterance.volume = volume;
+    utterance.rate = rate;
+    const voice = voices.find((v) => v.name === selectedVoice);
+    if (voice) utterance.voice = voice;
+
+    utterance.onend = () => {
+      setIsPlaying(false);
+      setIsPaused(false);
+    };
+    utterance.onerror = () => {
+      showToast("Speech failed", "error");
+      setIsPlaying(false);
+      setIsPaused(false);
+    };
+
+    utteranceRef.current = utterance;
+    synth.speak(utterance);
+    setIsPlaying(true);
+    setIsPaused(false);
+  }, [text, volume, rate, selectedVoice, voices]);
+
+  const togglePause = () => {
+    const synth = window.speechSynthesis;
+    if (isPaused) {
+      synth.resume();
+      setIsPaused(false);
+    } else {
+      synth.pause();
+      setIsPaused(true);
+    }
+  };
+
+  const stopSpeech = () => {
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    setIsPlaying(false);
+    setIsPaused(false);
+  };
+
+  const fastForward = () => {
+    const synth = window.speechSynthesis;
+    if (isPlaying && !isPaused) {
+      synth.pause();
+      if (utteranceRef.current) {
+        // Increase the rate but don't save it to state
+        utteranceRef.current.rate = rate * 1.5;
+      }
+      synth.resume();
+      // Reset to original rate after a short duration
+      setTimeout(() => {
+        if (utteranceRef.current) {
+          utteranceRef.current.rate = rate;
+        }
+      }, 2000); // Fast forward for 2 seconds
+    }
+  };
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+    <main className="min-h-screen flex items-center justify-center bg-gray-100 p-6">
+      <div className="w-full max-w-3xl bg-white shadow-md rounded-xl p-8 space-y-6">
+        <h1 className="text-3xl font-bold text-center text-blue-600">PDF → Text → Audio</h1>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+        {/* Upload */}
+        <div
+          className="border-2 border-dashed border-blue-400 rounded-lg p-10 text-center cursor-pointer hover:border-blue-500 transition"
+          onClick={() => document.getElementById("file-upload")?.click()}
+        >
+          <ArrowUpTrayIcon className="w-10 h-10 mx-auto text-gray-500" />
+          <p className="text-gray-600 mt-2">
+            {loading ? "Processing..." : "Click or Drag PDF here"}
+          </p>
+          <input
+            type="file"
+            id="file-upload"
+            accept="application/pdf"
+            className="hidden"
+            onChange={(e) => handleFile(e.target.files?.[0] || null)}
+          />
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+
+        {/* Text Area */}
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          className="w-full h-64 border rounded-md p-3 focus:outline-blue-400 text-black border-blue-400"
+          placeholder="Extracted PDF text will appear here/Paste your text here..."
+        />
+
+        {/* AUDIO CONTROLS */}
+        <div className="mt-6 border-t pt-4 space-y-4">
+          {/* Voice Selector */}
+          <div>
+            <label htmlFor="voice-select" className="block mb-2 font-medium text-black">
+              Voice
+            </label>
+            <select
+              id="voice-select"
+              value={selectedVoice}
+              onChange={(e) => setSelectedVoice(e.target.value)}
+              className="w-full border rounded-md p-2 text-black"
+            >
+              {voices.map((voice, i) => (
+                <option key={i} value={voice.name}>
+                  {voice.name} ({voice.lang})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Controls Row */}
+          <div className="flex flex-col md:flex-row items-center justify-between gap-x-6 gap-y-4">
+            {/* Volume (Left) */}
+            <div className="w-full md:flex-1 flex items-center gap-3">
+              <label className="font-medium whitespace-nowrap text-sm text-black">Volume</label>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.1"
+                value={volume}
+                onChange={(e) => setVolume(parseFloat(e.target.value))}
+                className="w-full"
+              />
+            </div>
+
+            {/* Play Controls (Center) */}
+            <div className="flex justify-center items-center gap-4 order-first md:order-none">
+              {!isPlaying ? (
+                <button
+                  onClick={speakText}
+                  disabled={!text.trim() || loading}
+                  className="p-3 bg-blue-500 text-white rounded-full hover:bg-blue-600 disabled:opacity-50 transition"
+                  aria-label="Play"
+                >
+                  <PlayIcon className="w-6 h-6" />
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={togglePause}
+                    className="p-3 bg-yellow-500 text-white rounded-full hover:bg-yellow-600 transition"
+                    aria-label={isPaused ? "Resume" : "Pause"}
+                  >
+                    {isPaused ? (
+                      <PlayIcon className="w-6 h-6" />
+                    ) : (
+                      <PauseIcon className="w-6 h-6" />
+                    )}
+                  </button>
+                  <button
+                    onClick={fastForward}
+                    className="p-3 bg-green-500 text-white rounded-full hover:bg-green-600 transition"
+                    aria-label="Fast Forward"
+                  >
+                    <ForwardIcon className="w-6 h-6" />
+                  </button>
+                  <button
+                    onClick={stopSpeech}
+                    className="p-3 bg-red-500 text-white rounded-full hover:bg-red-600 transition"
+                    aria-label="Stop"
+                  >
+                    <StopIcon className="w-6 h-6" />
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Speed (Right) */}
+            <div className="w-full md:flex-1 flex items-center gap-3">
+              <label className="font-medium whitespace-nowrap text-sm text-black">Speed</label>
+              <input
+                type="range"
+                min="0.5"
+                max="2"
+                step="0.1"
+                value={rate}
+                onChange={(e) => setRate(parseFloat(e.target.value))}
+                className="w-full"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          show={!!toast}
+          onClose={() => setToast(null)}
+        />
+      )}
+    </main>
   );
 }
