@@ -1,16 +1,18 @@
-// In /api/extract-text/route.ts
+// In /app/api/extract-text/route.ts
 
 import { NextResponse } from 'next/server';
 
 export const runtime = 'nodejs';
 
-const PDF_CO_API_KEY = process.env.PDF_CO_API_KEY;
+const PDFREST_API_KEY = process.env.PDFREST_API_KEY;
 
 export async function POST(request: Request) {
-  // Check if the API key is loaded from .env.local
-  if (!PDF_CO_API_KEY) {
-    console.error("PDF.co API key is not configured in .env.local");
-    return NextResponse.json({ error: 'Server configuration error.' }, { status: 500 });
+  if (!PDFREST_API_KEY) {
+    console.error("PDF REST API key is not configured. Please check your .env.local file.");
+    return NextResponse.json({
+      error: 'Server configuration error.',
+      detail: 'API key is missing on the server.'
+    }, { status: 500 });
   }
 
   try {
@@ -18,58 +20,44 @@ export async function POST(request: Request) {
     const file = requestFormData.get('file') as File | null;
 
     if (!file) {
-      return NextResponse.json({ error: 'No file uploaded.' }, { status: 400 });
+      return NextResponse.json({ error: 'No file was uploaded.' }, { status: 400 });
     }
 
-    // STEP 1: Get presigned URL
-    console.log("Step 1: Getting presigned URL from PDF.co...");
-    const presignedUrlResponse = await fetch(
-      `https://api.pdf.co/v1/file/upload/get-presigned-url?name=${encodeURIComponent(file.name)}`,
-      { headers: { 'x-api-key': PDF_CO_API_KEY } }
-    );
-    const presignedData = await presignedUrlResponse.json();
-    if (!presignedUrlResponse.ok || presignedData.error) {
-      // This will now log the specific error from PDF.co
-      console.error("PDF.co Error (Step 1):", presignedData);
-      throw new Error(presignedData.message || "Failed to get presigned URL.");
-    }
-    console.log("Step 1: Success.");
-    const { presignedUrl, url: fileUrl } = presignedData;
+    const formData = new FormData();
+    formData.append('file', file);
 
-    // STEP 2: Upload file
-    console.log("Step 2: Uploading file to presigned URL...");
-    await fetch(presignedUrl, {
-      method: 'PUT',
-      body: await file.arrayBuffer(),
-      headers: { 'Content-Type': 'application/pdf' },
-    });
-    console.log("Step 2: Success.");
+    console.log("Sending file to PDF REST for text extraction...");
 
-
-    // STEP 3: Convert to Text
-    console.log("Step 3: Triggering text conversion...");
-    const conversionResponse = await fetch('https://api.pdf.co/v1/pdf/convert/to/text-simple', {
+    const response = await fetch('https://api.pdfrest.com/extracted-text', {
       method: 'POST',
       headers: {
-        'x-api-key': PDF_CO_API_KEY,
-        'Content-Type': 'application/json',
+        'Api-Key': PDFREST_API_KEY,
       },
-      body: JSON.stringify({ url: fileUrl }),
+      body: formData,
     });
 
-    const conversionData = await conversionResponse.json();
-    if (!conversionResponse.ok || conversionData.error) {
-      // This will now log the specific error from PDF.co
-      console.error("PDF.co Error (Step 3):", conversionData);
-      throw new Error(conversionData.message || "Failed to convert PDF to text.");
+    if (!response.ok) {
+      const errorData = await response.json();
+      console.error("PDF REST API Error:", errorData);
+      throw new Error(errorData.error || 'Failed to extract text from the PDF.');
     }
-    console.log("Step 3: Success.");
 
-    return NextResponse.json({ text: conversionData.body });
+    const extractedText = await response.text();
+    console.log("Successfully extracted text.");
+
+    // ✅ **NEW LINE:** Remove the watermark string from the text.
+    // The '/g' flag ensures all occurrences are replaced.
+    const cleanedText = extractedText.replace(/\[pdfRest Free Demo\]/g, "").trim();
+
+    // Return the cleaned text to the frontend
+    return NextResponse.json({ text: cleanedText });
 
   } catch (err) {
     const message = (err as Error)?.message ?? 'An unknown error occurred.';
-    // The console.error from the steps above will give you the root cause
-    return NextResponse.json({ error: 'Failed to process PDF.', detail: message }, { status: 500 });
+    console.error("Caught error in POST /api/extract-text:", err);
+    return NextResponse.json({
+      error: 'Failed to process PDF.',
+      detail: message
+    }, { status: 500 });
   }
 }
