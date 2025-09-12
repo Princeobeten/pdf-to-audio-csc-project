@@ -52,6 +52,7 @@ export default function Page() {
     if (synth.onvoiceschanged !== undefined) {
       synth.onvoiceschanged = loadVoices;
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // <-- Dependency array is empty to run only once on mount
 
   // ✅ Upload handler
@@ -141,6 +142,7 @@ export default function Page() {
 
   // This function provides a temporary speed boost.
   const fastForward = () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const synth = window.speechSynthesis;
     if (isPlaying && !isPaused && utteranceRef.current) {
         // Temporarily increase rate without affecting the slider state
@@ -283,8 +285,7 @@ export default function Page() {
         <Toast
           message={toast.message}
           type={toast.type}
-          onClose={() => setToast(null)}
-        />
+          onClose={() => setToast(null)} show={false}        />
       )}
     </main>
   );
